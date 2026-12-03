@@ -422,7 +422,7 @@ func (s *OrderService) CreateOrder(req *CreateOrderRequest) (*CreateOrderRespons
 			if useMerchantWallet && fee.GreaterThan(decimal.Zero) {
 				feeStr := fee.StringFixed(6)
 				result := tx.Model(&model.Merchant{}).
-					Where("id = ? AND (balance - frozen_balance) >= ?", merchant.ID, feeStr).
+					Where("id = ? AND (balance - frozen_balance) >= CAST(? AS DECIMAL(18,6))", merchant.ID, feeStr).
 					Update("frozen_balance", gorm.Expr("frozen_balance + ?", feeStr))
 
 				if result.Error != nil {
@@ -1010,7 +1010,7 @@ func (s *OrderService) MarkOrderPaid(tradeNo string, txHash string, amount decim
 		// FeeType=Balance + 原状态=Pending: 手续费仍处于冻结中，paid 时需要解冻
 		// FeeType=Balance + 原状态=Expired: ExpireOrders 已经把冻结退还了，这里不能再扣 frozen_balance（否则会负数 → 可用余额虚高）
 		// FeeType=Deduction: 手续费从收款扣除，没有冻结
-		return creditOrderSettlement(tx, &order, prevStatus == model.OrderStatusPending)
+		return SettleOrderBalance(tx, &order, prevStatus == model.OrderStatusPending)
 	})
 	if txErr != nil {
 		return txErr
@@ -1023,7 +1023,9 @@ func (s *OrderService) MarkOrderPaid(tradeNo string, txHash string, amount decim
 	model.GetDB().First(&order, order.ID)
 
 	// 触发回调
-	go GetNotifyService().NotifyOrder(order.ID)
+	if order.NotifyURL != "" {
+		go GetNotifyService().NotifyOrder(order.ID)
+	}
 
 	// 触发 Telegram 通知
 	go GetTelegramService().NotifyOrderPaid(&order)

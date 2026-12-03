@@ -6,7 +6,9 @@ import (
 	"gorm.io/gorm"
 )
 
-func creditOrderSettlement(tx *gorm.DB, order *model.Order, feeFrozen bool) error {
+// SettleOrderBalance applies the order's recorded wallet fee mode. Callers must
+// claim the payment once and call this inside the same transaction.
+func SettleOrderBalance(tx *gorm.DB, order *model.Order, feeFrozen bool) error {
 	if order.SettlementAmount.IsNegative() || order.Fee.IsNegative() || order.Fee.GreaterThan(order.SettlementAmount) {
 		return errors.New("invalid settlement or fee")
 	}
@@ -19,7 +21,12 @@ func creditOrderSettlement(tx *gorm.DB, order *model.Order, feeFrozen bool) erro
 			return err
 		}
 	}
-	return tx.Model(&merchant).Update("balance", gorm.Expr("balance + ?", order.SettlementAmount.Sub(order.Fee).String())).Error
+	delta := order.SettlementAmount.Sub(order.Fee)
+	if order.FeeType == model.FeeTypeBalance {
+		// The merchant's wallet already received the principal directly.
+		delta = order.Fee.Neg()
+	}
+	return tx.Model(&merchant).Update("balance", gorm.Expr("balance + ?", delta.String())).Error
 }
 
 func releaseOrderFee(tx *gorm.DB, order *model.Order) error {

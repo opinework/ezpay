@@ -104,8 +104,9 @@ func (s *WithdrawService) CreateWithdrawal(merchantID uint, req *WithdrawRequest
 	// 开启事务
 	err := model.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 冻结余额（原子检查可用余额）
+		// SQLite arithmetic expressions have no column affinity; cast the string amount explicitly.
 		freezeResult := tx.Model(&model.Merchant{}).
-			Where("id = ? AND (balance - frozen_balance) >= ?", merchantID, reqAmount.String()).
+			Where("id = ? AND (balance - frozen_balance) >= CAST(? AS DECIMAL(18,2))", merchantID, reqAmount.String()).
 			Update("frozen_balance", gorm.Expr("frozen_balance + ?", reqAmount.String()))
 		if freezeResult.Error != nil {
 			return freezeResult.Error
@@ -354,7 +355,7 @@ func (s *WithdrawService) getWithdrawFeeRate() float64 {
 // fee: 订单手续费（USD）
 // feeType: 1=余额扣除(个人收款码), 2=收款扣除(系统收款码)
 //
-// 个人收款码：商户收到币（如 112.41 USDT）→ 增加结算金额（110.16 USD）→ 扣除手续费（1.10 USD）→ 最终余额 +109.06 USD
+// 个人收款码：本金直接进入商户钱包，平台余额仅扣手续费并释放其冻结额。
 // 系统收款码：平台收到币（如 112.41 USDT）→ 增加结算金额（110.16 USD）→ 扣除手续费（1.10 USD）→ 最终余额 +109.06 USD
 func (s *WithdrawService) AddMerchantBalance(merchantID uint, amount float64, fee float64, feeType model.FeeType) error {
 	return s.AddMerchantBalanceDec(merchantID, decimal.NewFromFloat(amount), decimal.NewFromFloat(fee), feeType)
@@ -367,18 +368,13 @@ func (s *WithdrawService) AddMerchantBalanceDec(merchantID uint, amountDec decim
 		return err
 	}
 
-	realAmount := amountDec.Sub(feeDec) // 实际增加的余额
-	var err error
-
+	realAmount := amountDec.Sub(feeDec)
 	if feeType == model.FeeTypeBalance {
-		err = model.GetDB().Model(&model.Merchant{}).Where("id = ?", merchantID).Updates(map[string]interface{}{
-			"balance":        gorm.Expr("balance + ?", realAmount.String()),
-			"frozen_balance": gorm.Expr("frozen_balance - ?", feeDec.String()),
-		}).Error
-	} else {
-		err = model.GetDB().Model(&model.Merchant{}).Where("id = ?", merchantID).
-			Update("balance", gorm.Expr("balance + ?", realAmount.String())).Error
+		realAmount = feeDec.Neg()
 	}
+	err := model.GetDB().Transaction(func(tx *gorm.DB) error {
+		return SettleOrderBalance(tx, &model.Order{MerchantID: merchantID, SettlementAmount: amountDec, Fee: feeDec, FeeType: feeType}, true)
+	})
 
 	if err == nil {
 		// 获取更新后的余额

@@ -202,17 +202,8 @@ func applyMonitorReceipt(db *gorm.DB, merchantID uint, receipt monitorReceipt, n
 		if result.RowsAffected != 1 {
 			return errors.New("order changed during receipt processing")
 		}
-		realAmount := order.SettlementAmount.Sub(order.Fee)
-		balances := map[string]interface{}{"balance": gorm.Expr("balance + ?", realAmount.String())}
-		if order.FeeType == model.FeeTypeBalance {
-			if merchant.FrozenBalance.LessThan(order.Fee) {
-				return errors.New("frozen fee is insufficient")
-			}
-			balances["frozen_balance"] = gorm.Expr("frozen_balance - ?", order.Fee.String())
-		}
-		credit := tx.Model(&model.Merchant{}).Where("id = ? AND status = 1", merchantID).Updates(balances)
-		if credit.Error != nil {
-			return credit.Error
+		if err := service.SettleOrderBalance(tx, &order, true); err != nil {
+			return err
 		}
 		event.Code = 1
 		event.Message = "success"

@@ -837,7 +837,7 @@ func (s *BlockchainService) processTransfer(transfer Transfer) error {
 			}
 
 			// 增加商户余额（在同一事务内，保证与订单状态更新的原子性）
-			if err := creditOrderSettlement(tx, order, previousStatus == model.OrderStatusPending); err != nil {
+			if err := SettleOrderBalance(tx, order, previousStatus == model.OrderStatusPending); err != nil {
 				return err
 			}
 

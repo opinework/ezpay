@@ -108,7 +108,7 @@ func TestRedotpayPersonalWalletFrozenFee(t *testing.T) {
 	}
 	var after model.Merchant
 	db.First(&after, merchant.ID)
-	if !after.FrozenBalance.IsZero() {
-		t.Fatal("reserved fee not released")
+	if !after.FrozenBalance.IsZero() || !after.Balance.Equal(merchant.Balance.Sub(order.Fee)) {
+		t.Fatal("incorrect personal wallet settlement", after.Balance, after.FrozenBalance)
 	}
 }

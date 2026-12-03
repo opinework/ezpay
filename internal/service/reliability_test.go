@@ -419,7 +419,7 @@ func TestReliabilityBlockchainOriginalTime(t *testing.T) {
 	}
 	var merchant model.Merchant
 	db.First(&merchant, order.MerchantID)
-	if !merchant.Balance.Equal(decimal.NewFromInt(19)) || !merchant.FrozenBalance.IsZero() {
+	if !merchant.Balance.Equal(decimal.NewFromInt(9)) || !merchant.FrozenBalance.IsZero() {
 		t.Fatal("late observed timely payment mishandled", merchant.Balance, merchant.FrozenBalance)
 	}
 }

@@ -203,7 +203,7 @@ func ApplyOfficialReceipt(db *gorm.DB, receipt OfficialReceipt) (model.Order, bo
 		if order.FeeType != model.FeeTypeDeduction {
 			return errors.New("unsupported official fee type")
 		}
-		if err := creditOrderSettlement(tx, &order, false); err != nil {
+		if err := SettleOrderBalance(tx, &order, false); err != nil {
 			return err
 		}
 		applied = true

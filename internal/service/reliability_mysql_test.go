@@ -50,7 +50,7 @@ func TestReliabilityMySQLPayments(t *testing.T) {
 			sqlDB, _ := db.DB()
 			defer sqlDB.Close()
 			sqlDB.SetMaxOpenConns(12)
-			if err := db.AutoMigrate(&model.Merchant{}, &model.Order{}, &model.OfficialPayment{}, &model.UpstreamPayment{}, &model.AmountLock{}, &model.TransactionLog{}); err != nil {
+			if err := db.AutoMigrate(&model.Merchant{}, &model.Order{}, &model.OfficialPayment{}, &model.UpstreamPayment{}, &model.AmountLock{}, &model.TransactionLog{}, &model.Withdrawal{}, &model.WithdrawAddress{}, &model.SystemConfig{}); err != nil {
 				t.Fatal(err)
 			}
 			merchant := model.Merchant{PID: "mysql-review", Status: 1}
@@ -116,6 +116,47 @@ func TestReliabilityMySQLPayments(t *testing.T) {
 			db.Model(&model.Order{}).Where("chain = ?", "trc20").Distinct("unique_amount").Count(&count)
 			if count != 16 {
 				t.Fatal("concurrent allocation collision", count)
+			}
+			oldDB := model.DB
+			model.DB = db
+			defer func() { model.DB = oldDB }()
+			applicant := model.Merchant{PID: "withdrawal-test", Balance: decimal.NewFromInt(100), Status: 1}
+			if err := db.Create(&applicant).Error; err != nil {
+				t.Fatal(err)
+			}
+			address := model.WithdrawAddress{MerchantID: applicant.ID, Chain: "trc20", Address: "approved-test-address", Status: model.WithdrawAddressApproved}
+			if err := db.Create(&address).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := GetWithdrawService().CreateWithdrawal(applicant.ID, &WithdrawRequest{AmountStr: "50", AddressID: address.ID}); err != nil {
+				t.Fatal("MySQL withdrawal reservation failed", err)
+			}
+			if err := db.First(&applicant, applicant.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !applicant.Balance.Equal(decimal.NewFromInt(100)) || !applicant.FrozenBalance.Equal(decimal.NewFromInt(50)) {
+				t.Fatal("incorrect MySQL withdrawal balances", applicant.Balance, applicant.FrozenBalance)
+			}
+			personal := order
+			personal.ID, personal.TradeNo, personal.OutTradeNo = 0, "personal", "personal"
+			personal.Channel, personal.FeeType = "local", model.FeeTypeBalance
+			if err := db.Create(&personal).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&merchant).Updates(map[string]interface{}{"balance": 100, "frozen_balance": 8}).Error; err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				err := GetOrderService().MarkOrderPaid(personal.TradeNo, "personal-tx", personal.PayAmount)
+				if (err != nil) != (i > 0) {
+					t.Fatalf("MySQL personal confirmation %d: %v", i, err)
+				}
+			}
+			if err := db.First(&current, merchant.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !current.Balance.Equal(decimal.NewFromInt(99)) || !current.FrozenBalance.Equal(decimal.NewFromInt(7)) {
+				t.Fatal("incorrect MySQL personal settlement", current.Balance, current.FrozenBalance)
 			}
 		})
 	}

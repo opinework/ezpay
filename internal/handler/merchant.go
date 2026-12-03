@@ -517,11 +517,14 @@ func (h *MerchantHandler) ConfirmPayment(c *gin.Context) {
 		"actual_amount": order.UniqueAmount,
 		"paid_at":       &now,
 	}
+	if order.NotifyURL != "" {
+		updates["notify_status"] = model.NotifyStatusFailed
+	}
 
 	// 在事务中完成：更新订单状态 + 入账商户余额（保证原子性）
 	txErr := model.DB.Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&model.Order{}).
-			Where("id = ? AND status IN ?", order.ID, []model.OrderStatus{model.OrderStatusPending, model.OrderStatusExpired}).
+			Where("id = ? AND status = ?", order.ID, order.Status).
 			Updates(updates)
 		if result.Error != nil {
 			return result.Error
@@ -530,16 +533,7 @@ func (h *MerchantHandler) ConfirmPayment(c *gin.Context) {
 			return fmt.Errorf("订单状态已变更")
 		}
 
-		// 增加商户余额（在同一事务内）
-		realAmount := order.SettlementAmount.Sub(order.Fee)
-		if order.FeeType == model.FeeTypeBalance {
-			return tx.Model(&model.Merchant{}).Where("id = ?", order.MerchantID).Updates(map[string]interface{}{
-				"balance":        gorm.Expr("balance + ?", realAmount.String()),
-				"frozen_balance": gorm.Expr("frozen_balance - ?", order.Fee.String()),
-			}).Error
-		}
-		return tx.Model(&model.Merchant{}).Where("id = ?", order.MerchantID).
-			Update("balance", gorm.Expr("balance + ?", realAmount.String())).Error
+		return service.SettleOrderBalance(tx, &order, order.Status == model.OrderStatusPending)
 	})
 
 	if txErr != nil {
@@ -551,7 +545,9 @@ func (h *MerchantHandler) ConfirmPayment(c *gin.Context) {
 	model.DB.First(&order, order.ID)
 
 	// 触发回调通知
-	go service.GetNotifyService().NotifyOrder(order.ID)
+	if order.NotifyURL != "" {
+		go service.GetNotifyService().NotifyOrder(order.ID)
+	}
 
 	// 触发 Telegram 通知
 	go service.GetTelegramService().NotifyOrderPaid(&order)

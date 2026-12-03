@@ -59,7 +59,7 @@ func applyUpstreamPayment(db *gorm.DB, channel ChannelType, tradeNo, transaction
 		if err := tx.Model(&order).Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := creditOrderSettlement(tx, &order, true); err != nil {
+		if err := SettleOrderBalance(tx, &order, true); err != nil {
 			return err
 		}
 		applied = true

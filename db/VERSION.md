@@ -2,9 +2,52 @@
 
 ## 📌 当前版本
 
-- **版本**: V003
-- **日期**: 2026-01-30
-- **描述**: 汇率更新历史记录表
+- **版本**: V004
+- **日期**: 2026-12-03
+- **描述**: 修复历史 MySQL 订单字段和链上交易日志结构
+
+## MySQL 升级修复
+
+停止旧进程并备份数据库后，可直接启动更新后的程序：启动迁移会补齐模型字段，
+保留历史交易日志，并允许新链上交易省略旧的 `merchant_id`、`type` 字段。
+唯一索引迁移使用修正后的 MySQL 驱动；任何迁移失败都会阻止启动。
+
+也可以先执行增量 SQL，再启动更新后的程序完成其余模型迁移（不要重导初始化 SQL）：
+
+```bash
+mysql -h 127.0.0.1 -u ezpay -p ezpay < db/migrations/V004__repair_mysql_payment_schema.sql
+```
+
+在 Windows MySQL 客户端中先选择数据库，再执行：
+
+```sql
+USE ezpay;
+SOURCE D:/gogo/ezpay/db/migrations/V004__repair_mysql_payment_schema.sql;
+```
+
+脚本支持重复执行，不删除原表或记录；执行账号需要 ALTER、CREATE ROUTINE、ALTER ROUTINE、EXECUTE 权限。
+应用直接启动迁移不需要存储过程权限。历史 V001 不修改，避免影响已记录的校验和。
+V002/V003 是历史版本记录，当前仓库已将其初始化内容合并在 V001 中。
+
+迁移工具连接由环境变量指定，不读取应用 YAML，也不再内置数据库密码：
+
+```bash
+DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=ezpay DB_NAME=ezpay \
+  DB_PASS="$EZPAY_DATABASE_PASSWORD" bash db/migrate.sh up
+```
+
+Windows PowerShell 5.1 中，Go 正常写入 stderr 的日志也可能被标记为
+`NativeCommandError`。以下方式按 UTF-8 解码，并在进入 PowerShell 管道前合并输出：
+
+```powershell
+chcp 65001 > $null
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = [Console]::OutputEncoding
+cmd /d /c "go run . 2>&1" | Tee-Object -FilePath app.log
+```
+
+正常的配置缺失、首次扫链等 `record not found` 查询不再打印为数据库错误；
+实际 SQL 错误仍保留日志。
 
 ## 🚀 快速开始
 
@@ -86,9 +129,10 @@ cd ../..  # 回到项目根目录
 
 | 版本 | 日期 | 描述 | 文件 |
 |------|------|------|------|
-| V001 | 2026-01-30 | 完整初始数据库结构（USD结算体系） | V001__initial_complete_schema.sql |
+| V001 | 2026-01-30 | 历史初始数据库结构（保留原始脚本） | V001__initial_schema.sql |
 | V002 | 2026-01-30 | 汇率管理表和买入/卖出浮动配置 | V002__add_exchange_rates_table.sql |
 | V003 | 2026-01-30 | 汇率更新历史记录表 | V003__add_exchange_rate_history.sql |
+| V004 | 2026-12-03 | MySQL 订单字段与链上交易日志兼容修复 | V004__repair_mysql_payment_schema.sql |
 
 ## 🛠️ 常用命令
 
@@ -130,7 +174,7 @@ cd ../..  # 回到项目根目录
 1. 查看错误信息
 2. 使用备份文件回滚：
    ```bash
-   mysql -h 172.16.1.10 -u ezpay -p'Admin3579' --skip-ssl ezpay < backup_YYYYMMDD_HHMMSS.sql
+   mysql -h 127.0.0.1 -u ezpay -p ezpay < backup_YYYYMMDD_HHMMSS.sql
    ```
 3. 修复SQL脚本（创建新版本）
 4. 重新执行迁移

@@ -177,9 +177,12 @@ func (s *OrderService) CreateOrder(req *CreateOrderRequest) (*CreateOrderRespons
 	if IsOfficialChannel(req.Channel) && !officialChannelMatches(req.Channel, chain) {
 		return nil, errors.New("官方通道与支付方式不匹配")
 	}
+	if chain == "redotpay" && req.Channel != "" && req.Channel != "local" {
+		return nil, errors.New("RedotPay UID 仅支持本地账单监控通道")
+	}
 
 	// 检查法币通道是否启用
-	if util.IsFiatChain(chain) {
+	if util.IsFiatChain(chain) || chain == "redotpay" {
 		chainStatus := GetBlockchainService().GetChainStatus()
 		if enabled, ok := chainStatus[chain]; ok && !enabled {
 			return nil, errors.New("该支付通道暂未开启")
@@ -356,6 +359,11 @@ func (s *OrderService) CreateOrder(req *CreateOrderRequest) (*CreateOrderRespons
 		if err != nil {
 			return nil, err
 		}
+		if chain == "redotpay" {
+			if len(wallet.Address) < 3 || len(wallet.Address) > 32 || strings.Trim(wallet.Address, "0123456789") != "" {
+				return nil, errors.New("RedotPay 收款钱包必须配置数字 UID")
+			}
+		}
 
 		// 法币收款：验证钱包必须有收款码
 		if isFiat {
@@ -471,6 +479,9 @@ func (s *OrderService) CreateOrder(req *CreateOrderRequest) (*CreateOrderRespons
 func (s *OrderService) PaymentChannel(chain string) string { return s.determineChannel("", chain) }
 
 func (s *OrderService) determineChannel(requestedChannel string, chain string) string {
+	if chain == "redotpay" {
+		return "local"
+	}
 	if requestedChannel == "local" {
 		return "local"
 	}

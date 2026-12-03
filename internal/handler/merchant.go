@@ -940,6 +940,7 @@ func (h *MerchantHandler) GetChainStatus(c *gin.Context) {
 		{"chain": "base", "name": "Base", "enabled": chainStatus["base"]},
 		{"chain": "wechat", "name": "微信支付", "enabled": chainStatus["wechat"]},
 		{"chain": "alipay", "name": "支付宝", "enabled": chainStatus["alipay"]},
+		{"chain": "redotpay", "name": "RedotPay UID (USDT)", "enabled": chainStatus["redotpay"]},
 	}
 
 	c.JSON(http.StatusOK, gin.H{

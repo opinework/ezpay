@@ -693,6 +693,7 @@ var allPaymentTypes = []PaymentTypeInfo{
 	{Type: "trx", Name: "TRX", Chain: "trx", Icon: "fas fa-coins", Logo: "/static/img/chains/trx.svg"},
 	{Type: "wechat", Name: "微信支付", Chain: "wechat", Icon: "fab fa-weixin", Logo: "/static/img/chains/wechat.svg"},
 	{Type: "alipay", Name: "支付宝", Chain: "alipay", Icon: "fab fa-alipay", Logo: "/static/img/chains/alipay.svg"},
+	{Type: "redotpay", Name: "RedotPay UID (USDT)", Chain: "redotpay", Icon: "fas fa-wallet"},
 }
 
 // GetPaymentTypes 获取支持的支付类型列表

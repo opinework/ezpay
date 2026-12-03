@@ -1002,6 +1002,9 @@ func (s *BlockchainService) GetListenerStatus() map[string]interface{} {
 		"wallet_count": walletCounts["alipay"],
 		"passive":      true, // 被动推送模式
 	}
+	var redotpayConfig model.SystemConfig
+	redotpayEnabled := model.GetDB().Where("`key` = ?", model.ConfigKeyRedotpayEnabled).First(&redotpayConfig).Error == nil && (redotpayConfig.Value == "1" || redotpayConfig.Value == "true")
+	status["redotpay"] = map[string]interface{}{"enabled": redotpayEnabled, "running": false, "wallet_count": walletCounts["redotpay"], "passive": true}
 
 	return status
 }
@@ -1009,7 +1012,7 @@ func (s *BlockchainService) GetListenerStatus() map[string]interface{} {
 // EnableChain 启用链监控
 func (s *BlockchainService) EnableChain(chain string) error {
 	// 处理微信、支付宝的特殊情况（被动推送渠道）
-	if chain == "wechat" || chain == "alipay" {
+	if chain == "wechat" || chain == "alipay" || chain == "redotpay" {
 		return s.setPassiveChannelEnabled(chain, true)
 	}
 
@@ -1044,7 +1047,7 @@ func (s *BlockchainService) EnableChain(chain string) error {
 // DisableChain 禁用链监控
 func (s *BlockchainService) DisableChain(chain string) error {
 	// 处理微信、支付宝的特殊情况（被动推送渠道）
-	if chain == "wechat" || chain == "alipay" {
+	if chain == "wechat" || chain == "alipay" || chain == "redotpay" {
 		return s.setPassiveChannelEnabled(chain, false)
 	}
 
@@ -1082,6 +1085,8 @@ func (s *BlockchainService) setPassiveChannelEnabled(channel string, enabled boo
 		configKey = model.ConfigKeyWechatEnabled
 	} else if channel == "alipay" {
 		configKey = model.ConfigKeyAlipayEnabled
+	} else if channel == "redotpay" {
+		configKey = model.ConfigKeyRedotpayEnabled
 	} else {
 		return fmt.Errorf("unknown passive channel: %s", channel)
 	}
@@ -1171,6 +1176,8 @@ func (s *BlockchainService) GetChainStatus() map[string]bool {
 	} else {
 		status["alipay"] = true // 默认启用
 	}
+	var redotpayConfig model.SystemConfig
+	status["redotpay"] = model.GetDB().Where("`key` = ?", model.ConfigKeyRedotpayEnabled).First(&redotpayConfig).Error == nil && (redotpayConfig.Value == "1" || redotpayConfig.Value == "true")
 
 	return status
 }

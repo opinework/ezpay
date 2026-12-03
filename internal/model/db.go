@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -50,7 +49,11 @@ func InitDBWithConfig(driver, dsn string, cfg DBConfig) error {
 
 	var err error
 	DB, err = gorm.Open(dialector, &gorm.Config{
-		Logger:                                   logger.Default.LogMode(logger.Warn),
+		Logger: logger.New(log.New(log.Writer(), "", log.LstdFlags), logger.Config{
+			SlowThreshold:             200 * time.Millisecond,
+			LogLevel:                  logger.Warn,
+			IgnoreRecordNotFoundError: true,
+		}),
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	if err != nil {
@@ -155,17 +158,13 @@ func autoMigrate() error {
 		&AmountLock{},
 	}
 
-	// 逐个迁移，跳过非致命错误（如 Error 1091: 索引/外键不存在）
-	// GORM 在重建唯一索引时会尝试 DROP FOREIGN KEY，旧版本数据库没有该外键会报错
+	if err := migrateLegacyMySQLColumns(); err != nil {
+		return err
+	}
+
 	for _, m := range models {
 		if err := DB.AutoMigrate(m); err != nil {
-			errMsg := err.Error()
-			// MySQL Error 1091: Can't DROP ... check that column/key exists
-			if strings.Contains(errMsg, "1091") {
-				log.Printf("AutoMigrate warning (ignored): %v", err)
-				continue
-			}
-			return err
+			return fmt.Errorf("auto migrate %T: %w", m, err)
 		}
 	}
 
@@ -235,6 +234,7 @@ type requiredColumn struct {
 //   - DEFAULT 值要与 GORM tag 中的 default 一致，避免新装库与升级库语义不一致
 //   - 不要在 DDL 里加 FK，避免与 DisableForeignKeyConstraintWhenMigrating 冲突
 var requiredColumnsCatalog = []requiredColumn{
+	{Table: "orders", Column: "pay_currency", MySQLDDL: "ALTER TABLE `orders` ADD COLUMN `pay_currency` VARCHAR(10)", SQLiteDDL: "ALTER TABLE orders ADD COLUMN pay_currency VARCHAR(10)"},
 	{Table: "transaction_logs", Column: "event_id", MySQLDDL: "ALTER TABLE `transaction_logs` ADD COLUMN `event_id` VARCHAR(160)", SQLiteDDL: "ALTER TABLE transaction_logs ADD COLUMN event_id VARCHAR(160)"},
 	{Table: "orders", Column: "notify_lease_until", MySQLDDL: "ALTER TABLE `orders` ADD COLUMN `notify_lease_until` DATETIME(3)", SQLiteDDL: "ALTER TABLE orders ADD COLUMN notify_lease_until DATETIME"},
 	{Table: "orders", Column: "provider_checked_at", MySQLDDL: "ALTER TABLE `orders` ADD COLUMN `provider_checked_at` DATETIME(3)", SQLiteDDL: "ALTER TABLE orders ADD COLUMN provider_checked_at DATETIME"},
@@ -347,21 +347,8 @@ func initDefaultData() error {
 				log.Println("System merchant (id=0) created for global wallets")
 			}
 		} else {
-			// MySQL: 使用 NO_AUTO_VALUE_ON_ZERO 模式允许插入 id=0
-			// 保存原始 sql_mode 并在完成后恢复
-			var originalSqlMode string
-			DB.Raw("SELECT @@SESSION.sql_mode").Scan(&originalSqlMode)
-			DB.Exec("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'")
-			defer DB.Exec("SET SESSION sql_mode = ?", originalSqlMode)
-			result := DB.Exec(`INSERT INTO merchants (id, p_id, name, ` + "`key`" + `, password, status, created_at, updated_at)
-				VALUES (0, 'SYSTEM', '系统钱包', 'system_key', '', 1, NOW(), NOW())
-				ON DUPLICATE KEY UPDATE p_id = 'SYSTEM'`)
-			if result.Error != nil {
-				log.Printf("Warning: Failed to create system merchant: %v", result.Error)
-			} else if result.RowsAffected > 0 {
-				log.Println("System merchant (id=0) created for global wallets")
-			} else {
-				log.Println("System merchant (id=0) already exists")
+			if err := createMySQLSystemMerchant(); err != nil {
+				return err
 			}
 		}
 	}

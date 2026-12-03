@@ -55,6 +55,8 @@ func GetPaymentTypeChain(payType string) string {
 		return "wechat"
 	case "alipay", "2":
 		return "alipay"
+	case "redotpay", "usdt_redotpay":
+		return "redotpay"
 	default:
 		return payType
 	}
@@ -64,7 +66,7 @@ func GetPaymentTypeChain(payType string) string {
 func NormalizePaymentType(payType string) string {
 	chain := GetPaymentTypeChain(payType)
 	// 微信/支付宝/TRX不需要加usdt_前缀
-	if chain == "wechat" || chain == "alipay" || chain == "trx" {
+	if chain == "wechat" || chain == "alipay" || chain == "trx" || chain == "redotpay" {
 		return chain
 	}
 	return "usdt_" + chain
@@ -84,6 +86,7 @@ func IsValidChain(chain string) bool {
 		"base":      true,
 		"wechat":    true,
 		"alipay":    true,
+		"redotpay":  true,
 	}
 	return validChains[chain]
 }

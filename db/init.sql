@@ -2,7 +2,8 @@
 -- 创建数据库: CREATE DATABASE ezpay DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- =====================================================
--- 表结构 (GORM会自动创建，此处仅供参考和手动初始化)
+-- 首次安装的基础表结构；应用启动时按当前模型补齐其余表和字段。
+-- 已有数据库升级请使用 migrations/V004__repair_mysql_payment_schema.sql。
 -- =====================================================
 
 -- 管理员表
@@ -72,11 +73,17 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `type` varchar(20) DEFAULT '' COMMENT '支付类型',
   `chain` varchar(20) NOT NULL COMMENT '链类型',
   `name` varchar(200) DEFAULT '' COMMENT '商品名称',
+  `currency` varchar(10) DEFAULT 'USD',
   `money` decimal(20,2) NOT NULL COMMENT '订单金额(CNY)',
+  `pay_amount` decimal(18,6) DEFAULT NULL,
+  `unique_amount` decimal(18,6) DEFAULT NULL,
+  `pay_currency` varchar(10) DEFAULT NULL,
   `usdt_amount` decimal(20,8) DEFAULT '0.00000000' COMMENT 'USDT金额',
+  `settlement_amount` decimal(18,6) DEFAULT NULL,
   `actual_amount` decimal(20,8) DEFAULT '0.00000000' COMMENT '实际支付金额',
   `rate` decimal(20,4) DEFAULT '0.0000' COMMENT '汇率',
   `fee` decimal(20,8) DEFAULT '0.00000000' COMMENT '手续费',
+  `fee_rate` decimal(5,4) DEFAULT '0',
   `fee_type` tinyint DEFAULT '0' COMMENT '手续费类型: 0:从订单扣除 1:从余额扣除',
   `to_address` varchar(500) DEFAULT '' COMMENT '收款地址',
   `from_address` varchar(200) DEFAULT '' COMMENT '付款地址',
@@ -86,16 +93,25 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `notify_url` varchar(500) DEFAULT '' COMMENT '回调地址',
   `notify_status` tinyint DEFAULT '0' COMMENT '0:未通知 1:已通知 2:通知失败',
   `notify_count` int DEFAULT '0' COMMENT '通知次数',
+  `notify_lease_until` datetime(3) DEFAULT NULL,
+  `provider_checked_at` datetime(3) DEFAULT NULL,
   `return_url` varchar(500) DEFAULT '' COMMENT '返回地址',
   `param` text COMMENT '附加参数',
+  `client_ip` varchar(50) DEFAULT NULL,
   `channel` varchar(50) DEFAULT 'local' COMMENT '支付通道',
-  `upstream_order_id` varchar(100) DEFAULT '' COMMENT '上游订单号',
+  `channel_order_id` varchar(100) DEFAULT NULL,
+  `channel_pay_url` text,
+  `payment_mode` varchar(20) DEFAULT NULL,
+  `official_app_id` varchar(64) DEFAULT NULL,
+  `official_merchant_id` varchar(64) DEFAULT NULL,
   `expired_at` datetime(3) DEFAULT NULL COMMENT '过期时间',
   `paid_at` datetime(3) DEFAULT NULL COMMENT '支付时间',
   `created_at` datetime(3) DEFAULT NULL,
   `updated_at` datetime(3) DEFAULT NULL,
+  `deleted_at` datetime(3) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `idx_orders_trade_no` (`trade_no`),
+  UNIQUE KEY `idx_orders_merchant_request` (`out_trade_no`, `merchant_id`),
   KEY `idx_orders_merchant_id` (`merchant_id`),
   KEY `idx_orders_out_trade_no` (`out_trade_no`),
   KEY `idx_orders_status` (`status`),
@@ -186,7 +202,7 @@ CREATE TABLE IF NOT EXISTS `api_logs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- IP黑名单表
-CREATE TABLE IF NOT EXISTS `ip_blacklists` (
+CREATE TABLE IF NOT EXISTS `ip_blacklist` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `ip` varchar(50) NOT NULL,
   `reason` varchar(200) DEFAULT '' COMMENT '封禁原因',
@@ -195,20 +211,26 @@ CREATE TABLE IF NOT EXISTS `ip_blacklists` (
   UNIQUE KEY `idx_ip_blacklists_ip` (`ip`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 交易日志表
+-- 链上交易日志表（不是商户资金流水表）
 CREATE TABLE IF NOT EXISTS `transaction_logs` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `merchant_id` bigint unsigned NOT NULL,
-  `type` varchar(20) NOT NULL COMMENT '类型: order_income,withdraw,fee,refund等',
-  `amount` decimal(20,8) NOT NULL COMMENT '金额',
-  `balance_before` decimal(20,8) DEFAULT '0.00000000' COMMENT '变动前余额',
-  `balance_after` decimal(20,8) DEFAULT '0.00000000' COMMENT '变动后余额',
-  `related_id` varchar(100) DEFAULT '' COMMENT '关联ID',
-  `remark` varchar(500) DEFAULT '' COMMENT '备注',
+  `chain` varchar(20) NOT NULL,
+  `tx_hash` varchar(100) NOT NULL,
+  `event_id` varchar(160) DEFAULT NULL,
+  `from_address` varchar(100) DEFAULT NULL,
+  `to_address` varchar(100) DEFAULT NULL,
+  `amount` varchar(50) DEFAULT NULL,
+  `block_number` bigint unsigned DEFAULT NULL,
+  `matched` tinyint(1) DEFAULT '0',
+  `order_id` bigint unsigned DEFAULT NULL,
   `created_at` datetime(3) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_transaction_logs_merchant_id` (`merchant_id`),
-  KEY `idx_transaction_logs_created_at` (`created_at`)
+  UNIQUE KEY `idx_transaction_logs_chain_event` (`chain`, `event_id`),
+  KEY `idx_transaction_logs_chain` (`chain`),
+  KEY `idx_transaction_logs_hash` (`tx_hash`),
+  KEY `idx_transaction_logs_from_address` (`from_address`),
+  KEY `idx_transaction_logs_to_address` (`to_address`),
+  KEY `idx_transaction_logs_block_number` (`block_number`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =====================================================
@@ -216,11 +238,12 @@ CREATE TABLE IF NOT EXISTS `transaction_logs` (
 -- =====================================================
 
 -- 初始化系统商户 (id=0, 用于系统钱包)
-SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO';
+SET @ezpay_original_sql_mode = @@SESSION.sql_mode;
+SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'NO_AUTO_VALUE_ON_ZERO');
 INSERT INTO `merchants` (`id`, `p_id`, `name`, `key`, `password`, `status`, `created_at`, `updated_at`)
 VALUES (0, 'SYSTEM', '系统钱包', 'system_key', '', 1, NOW(), NOW())
 ON DUPLICATE KEY UPDATE `p_id` = 'SYSTEM';
-SET SESSION sql_mode = '';
+SET SESSION sql_mode = @ezpay_original_sql_mode;
 
 -- 初始化默认管理员 (密码: admin123)
 INSERT INTO `admins` (`username`, `password`, `status`, `created_at`, `updated_at`)

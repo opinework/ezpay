@@ -1,5 +1,11 @@
 # EzPay 数据库版本管理系统
 
+当前 MySQL 修复版本为 V004。历史 V001 不修改；已有库可执行
+`V004__repair_mysql_payment_schema.sql`，再启动更新后的程序补齐其余模型结构。
+操作前停止旧进程并备份。也可直接启动更新后的程序完成迁移。
+连接配置、Windows 执行方法见 [VERSION.md](../VERSION.md)。
+迁移工具从环境变量读取连接信息，成功后校验脚本 checksum，失败记录支持修复后重试。
+
 ## 📋 概述
 
 基于版本号的数据库迁移管理系统，类似于 Flyway/Liquibase，支持：
@@ -19,8 +25,7 @@ db/
 └── migrations/                   # 迁移脚本目录
     ├── README.md                 # 本文档
     ├── V001__initial_schema.sql # 版本1: 初始化
-    ├── V002__usd_settlement_system.sql  # 版本2: USD结算
-    └── V003__cleanup_deprecated_fields.sql  # 版本3: 清理
+    └── V004__repair_mysql_payment_schema.sql # 修复历史 MySQL 表结构
 ```
 
 ## 📝 迁移文件命名规范
@@ -191,7 +196,7 @@ cd ../..  # 回到项目根目录
 迁移失败时，工具会自动提示回滚命令：
 
 ```bash
-mysql -h 172.16.1.10 -u ezpay -p'Admin3579' --skip-ssl ezpay < backup_20260130_100015.sql
+mysql -h 127.0.0.1 -u ezpay -p ezpay < backup_20260130_100015.sql
 ```
 
 ### 手动回滚
@@ -208,7 +213,7 @@ mysql -h 172.16.1.10 -u ezpay -p'Admin3579' --skip-ssl ezpay < backup_20260130_1
 
 3. **执行回滚**：
    ```bash
-   mysql -h 172.16.1.10 -u ezpay -p'Admin3579' --skip-ssl ezpay < backup_20260130_100015.sql
+   mysql -h 127.0.0.1 -u ezpay -p ezpay < backup_20260130_100015.sql
    ```
 
 4. **清理失败记录**（可选）：

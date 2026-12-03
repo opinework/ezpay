@@ -784,7 +784,7 @@ func (s *RateService) ConvertToPayCurrency(fromCurrency string, amount decimal.D
 // getPayCurrencyByChain 根据链获取支付货币
 func (s *RateService) getPayCurrencyByChain(chain string) string {
 	switch chain {
-	case "trc20", "erc20", "bep20", "polygon", "arbitrum", "optimism", "base", "avalanche":
+	case "trc20", "erc20", "bep20", "polygon", "arbitrum", "optimism", "base", "avalanche", "redotpay":
 		return "USDT"
 	case "trx":
 		return "TRX"

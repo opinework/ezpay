@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"ezpay/internal/middleware"
@@ -33,7 +34,11 @@ func monitorSign(payload, key string) string {
 
 func monitorError(c *gin.Context, code int, message string, retryable bool) {
 	middleware.SetAPILogContext(c, code, message, "", 0, "")
-	c.JSON(http.StatusOK, gin.H{"code": code, "msg": message, "protocol": 2, "retryable": retryable})
+	protocol := 2
+	if c.Query("v") == "3" {
+		protocol = 3
+	}
+	c.JSON(http.StatusOK, gin.H{"code": code, "msg": message, "protocol": protocol, "retryable": retryable})
 }
 
 func monitorTimestamp(c *gin.Context) (int64, bool) {
@@ -91,6 +96,8 @@ func (h *VmqHandler) monitorHeartbeat(c *gin.Context) {
 }
 
 type monitorReceipt struct {
+	Account    string
+	TradeID    string
 	EventID    string
 	ReceivedAt time.Time
 	Type       string
@@ -100,6 +107,9 @@ type monitorReceipt struct {
 
 func (r monitorReceipt) fingerprint() string {
 	value := fmt.Sprintf("%s\n%d\n%s\n%s\nCNY", r.EventID, r.ReceivedAt.UnixMilli(), r.Type, r.Price)
+	if r.Type == "redotpay" {
+		value = fmt.Sprintf("%s\n%d\nredotpay\n%s\nUSDT\n%s\n%s", r.EventID, r.ReceivedAt.UnixMilli(), r.Price, r.Account, r.TradeID)
+	}
 	digest := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(digest[:])
 }
@@ -115,7 +125,7 @@ func applyMonitorReceipt(db *gorm.DB, merchantID uint, receipt monitorReceipt, n
 		// Lock one active merchant before checking the event. Do not infer insertion
 		// from MySQL upsert row counts, which depend on clientFoundRows.
 		var merchant model.Merchant
-		merchantQuery := tx.Select("id").Where("id = ? AND status = 1", merchantID)
+		merchantQuery := tx.Where("id = ? AND status = 1", merchantID)
 		if db.Dialector.Name() != "sqlite" {
 			merchantQuery = merchantQuery.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
@@ -150,11 +160,18 @@ func applyMonitorReceipt(db *gorm.DB, merchantID uint, receipt monitorReceipt, n
 		if receipt.Type == "2" {
 			chain = "alipay"
 		}
+		if receipt.Type == "redotpay" {
+			chain = "redotpay"
+		}
 		base := func() *gorm.DB {
 			query := tx.Where("merchant_id = ? AND chain = ? AND status = ? AND created_at <= ? AND expired_at > ? AND expired_at > ?",
 				merchantID, chain, model.OrderStatusPending, receipt.ReceivedAt, receipt.ReceivedAt, now).
-				Where("(channel = ? OR channel = '' OR channel IS NULL)", "local").
-				Where("(pay_currency = ? OR pay_currency = '' OR pay_currency IS NULL)", "CNY")
+				Where("(channel = ? OR channel = '' OR channel IS NULL)", "local")
+			if chain == "redotpay" {
+				query = query.Where("pay_currency = ? AND to_address = ?", "USDT", receipt.Account)
+			} else {
+				query = query.Where("(pay_currency = ? OR pay_currency = '' OR pay_currency IS NULL)", "CNY")
+			}
 			if db.Dialector.Name() != "sqlite" {
 				query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 			}
@@ -170,6 +187,9 @@ func applyMonitorReceipt(db *gorm.DB, merchantID uint, receipt monitorReceipt, n
 		}
 		order := orders[0]
 		updates := map[string]interface{}{"status": model.OrderStatusPaid, "actual_amount": receipt.Amount, "paid_at": &now}
+		if receipt.Type == "redotpay" {
+			updates["tx_hash"] = receipt.TradeID
+		}
 		// Persist retry eligibility before launching the asynchronous merchant callback.
 		if order.NotifyURL != "" {
 			updates["notify_status"] = model.NotifyStatusFailed
@@ -204,6 +224,10 @@ func applyMonitorReceipt(db *gorm.DB, merchantID uint, receipt monitorReceipt, n
 }
 
 func (h *VmqHandler) monitorPush(c *gin.Context) {
+	if c.Query("v") == "3" {
+		h.monitorRedotpayPush(c)
+		return
+	}
 	if c.Query("v") != "2" {
 		monitorError(c, -1, "旧监控协议缺少事件标识，请升级监控端", false)
 		return
@@ -265,4 +289,53 @@ func (h *VmqHandler) monitorPush(c *gin.Context) {
 	middleware.SetAPILogContext(c, event.Code, event.Message, event.TradeNo, merchant.ID, merchant.PID)
 	c.JSON(http.StatusOK, gin.H{"code": event.Code, "msg": event.Message, "protocol": 2,
 		"event_id": event.EventID, "trade_no": event.TradeNo, "retryable": false, "duplicate": !created})
+}
+
+var monitorUIDPattern = regexp.MustCompile(`^[0-9]{3,32}$`)
+var monitorUIDAmountPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$`)
+
+func (h *VmqHandler) monitorRedotpayPush(c *gin.Context) {
+	timestamp, ok := monitorTimestamp(c)
+	if !ok {
+		return
+	}
+	account, tradeID, price := c.Query("account"), c.Query("trade_id"), c.Query("price")
+	if c.Query("type") != "redotpay" || c.Query("currency") != "USDT" || !monitorUIDPattern.MatchString(account) || tradeID == "" || len(tradeID) > 100 || strings.ContainsAny(tradeID, "\r\n") || len(price) > 16 || !monitorUIDAmountPattern.MatchString(price) {
+		monitorError(c, -1, "RedotPay UID、交易号或 USDT 金额无效", false)
+		return
+	}
+	amount, err := decimal.NewFromString(price)
+	if err != nil || !amount.IsPositive() || amount.GreaterThan(decimal.NewFromInt(100000000)) || amount.String() != price {
+		monitorError(c, -1, "RedotPay UID、交易号或 USDT 金额无效", false)
+		return
+	}
+	received, err := strconv.ParseInt(c.Query("received_at"), 10, 64)
+	digest := sha256.Sum256([]byte("ezpay-bill\nredotpay\n" + account + "\n" + tradeID))
+	eventID := hex.EncodeToString(digest[:])
+	if err != nil || received <= 0 || received > 253402300799999 || c.Query("event_id") != eventID {
+		monitorError(c, -1, "收款事件标识或时间无效", false)
+		return
+	}
+	payload := strings.Join([]string{"v3", "push", strconv.FormatInt(timestamp, 10), eventID, strconv.FormatInt(received, 10), "redotpay", price, "USDT", account, tradeID}, "\n")
+	merchant, err := monitorMerchant(model.GetDB(), payload, c.Query("sign"))
+	if err != nil {
+		monitorError(c, -1, "商户认证或配置读取失败", !errors.Is(err, errMonitorAuth))
+		return
+	}
+	receipt := monitorReceipt{Account: account, TradeID: tradeID, EventID: eventID, ReceivedAt: time.UnixMilli(received), Type: "redotpay", Price: price, Amount: amount}
+	event, created, err := applyMonitorReceipt(model.GetDB(), merchant.ID, receipt, time.Now())
+	if errors.Is(err, errMonitorConflict) {
+		monitorError(c, -1, "收款事件标识与原始内容不一致", false)
+		return
+	}
+	if err != nil {
+		monitorError(c, -1, "保存收款事件失败，请稍后重试", true)
+		return
+	}
+	if created && event.Code == 1 {
+		service.GetOrderService().InvalidateOrderCache(event.TradeNo)
+		go service.GetNotifyService().NotifyOrder(event.OrderID)
+	}
+	middleware.SetAPILogContext(c, event.Code, event.Message, event.TradeNo, merchant.ID, merchant.PID)
+	c.JSON(http.StatusOK, gin.H{"code": event.Code, "msg": event.Message, "protocol": 3, "event_id": event.EventID, "trade_no": event.TradeNo, "retryable": false, "duplicate": !created})
 }

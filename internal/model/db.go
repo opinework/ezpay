@@ -196,7 +196,7 @@ func autoMigrate() error {
 		}
 	}
 	// Populate locks before accepting traffic, avoiding competing first-use inserts.
-	for _, chain := range []string{"wechat", "alipay", "trc20", "trx", "erc20", "bep20", "polygon", "optimism", "arbitrum", "avalanche", "base"} {
+	for _, chain := range []string{"wechat", "alipay", "trc20", "trx", "erc20", "bep20", "polygon", "optimism", "arbitrum", "avalanche", "base", "nano"} {
 		if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&AmountLock{Chain: chain}).Error; err != nil {
 			return err
 		}

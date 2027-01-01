@@ -691,6 +691,7 @@ var allPaymentTypes = []PaymentTypeInfo{
 	{Type: "usdt_base", Name: "USDT (Base)", Chain: "base", Icon: "fas fa-cube", Logo: "/static/img/chains/base.svg"},
 	{Type: "usdt_avalanche", Name: "USDT (Avalanche)", Chain: "avalanche", Icon: "fas fa-mountain", Logo: "/static/img/chains/avalanche.svg"},
 	{Type: "trx", Name: "TRX", Chain: "trx", Icon: "fas fa-coins", Logo: "/static/img/chains/trx.svg"},
+	{Type: "nano", Name: "Nano (XNO)", Chain: "nano", Icon: "fas fa-bolt"},
 	{Type: "wechat", Name: "微信支付", Chain: "wechat", Icon: "fab fa-weixin", Logo: "/static/img/chains/wechat.svg"},
 	{Type: "alipay", Name: "支付宝", Chain: "alipay", Icon: "fab fa-alipay", Logo: "/static/img/chains/alipay.svg"},
 	{Type: "redotpay", Name: "RedotPay UID (USDT)", Chain: "redotpay", Icon: "fas fa-wallet"},

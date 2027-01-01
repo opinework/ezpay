@@ -244,6 +244,8 @@ func (s *OrderService) CreateOrder(req *CreateOrderRequest) (*CreateOrderRespons
 		switch chain {
 		case "trx":
 			payCurrency = "TRX"
+		case "nano":
+			payCurrency = "XNO"
 		default:
 			payCurrency = "USDT" // trc20, erc20, bep20, polygon, optimism, arbitrum, avalanche, base
 		}
@@ -288,6 +290,20 @@ func (s *OrderService) CreateOrder(req *CreateOrderRequest) (*CreateOrderRespons
 				adjustedRate = trxUsdRate
 			} else {
 				adjustedRate = trxUsdRate.Mul(decimal.NewFromInt(1).Sub(buyFloat))
+			}
+			payAmount = settlementAmount.Div(adjustedRate).Round(6)
+		} else if payCurrency == "XNO" {
+			// USD -> XNO: 与 TRX 相同，按 XNO/USD 价格换算并应用买入浮动
+			xnoUsdRate, err := rateService.GetXNOUSDRate()
+			if err != nil {
+				return nil, errors.New("XNO汇率获取失败: " + err.Error())
+			}
+			if !xnoUsdRate.IsPositive() {
+				return nil, errors.New("XNO/USD 汇率为零")
+			}
+			adjustedRate := xnoUsdRate
+			if !buyFloat.IsZero() {
+				adjustedRate = xnoUsdRate.Mul(decimal.NewFromInt(1).Sub(buyFloat))
 			}
 			payAmount = settlementAmount.Div(adjustedRate).Round(6)
 		} else if payCurrency == "CNY" {

@@ -788,6 +788,8 @@ func (s *RateService) getPayCurrencyByChain(chain string) string {
 		return "USDT"
 	case "trx":
 		return "TRX"
+	case "nano":
+		return "XNO"
 	case "wechat", "alipay":
 		return "CNY"
 	default:
@@ -899,6 +901,32 @@ func (s *RateService) GetUSDCNYRate() (decimal.Decimal, error) {
 // GetTRXUSDRate 获取 TRX/USD 价格（公开方法）
 func (s *RateService) GetTRXUSDRate() (decimal.Decimal, error) {
 	url := "https://api.binance.com/api/v3/ticker/price?symbol=TRXUSDT"
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return decimal.Zero, err
+	}
+
+	var result struct {
+		Price string `json:"price"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return decimal.Zero, err
+	}
+
+	return decimal.NewFromString(result.Price)
+}
+
+// GetXNOUSDRate 获取 XNO (Nano) / USD 价格（Binance XNO/USDT，USDT≈USD）
+func (s *RateService) GetXNOUSDRate() (decimal.Decimal, error) {
+	url := "https://api.binance.com/api/v3/ticker/price?symbol=XNOUSDT"
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(url)

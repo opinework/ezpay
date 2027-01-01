@@ -206,6 +206,7 @@ func (s *BlockchainService) Init(cfg *config.Config) {
 		"arbitrum":  cfg.Blockchain.Arbitrum,
 		"avalanche": cfg.Blockchain.Avalanche,
 		"base":      cfg.Blockchain.Base,
+		"nano":      cfg.Blockchain.Nano,
 	}
 
 	for chain, chainCfg := range chainConfigs {
@@ -376,6 +377,8 @@ func (s *BlockchainService) scanChain(listener *ChainListener) {
 		transfers, err = s.scanTRC20Improved(listener, addresses)
 	case "erc20", "bep20", "polygon", "optimism", "arbitrum", "avalanche", "base":
 		transfers, err = s.scanEVMImproved(listener, addresses)
+	case "nano":
+		transfers, err = s.scanNano(listener, addresses)
 	}
 
 	if err != nil {
@@ -890,6 +893,7 @@ func (s *BlockchainService) matchOrderResult(transfer Transfer) (*model.Order, e
 	// TRC20/ERC20等: 6位小数
 	// BEP20: 虽然链上是18位，但我们统一按6位处理
 	// TRX: 6位小数
+	// Nano: 订单金额 6 位小数（链上 30 位，按 6 位匹配）
 	// 法币: 2位小数
 	var normalizedAmount decimal.Decimal
 	if transfer.Chain == "wechat" || transfer.Chain == "alipay" {

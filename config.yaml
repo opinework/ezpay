@@ -115,6 +115,14 @@ blockchain:
     confirmations: 19      # 确认区块数
     scan_interval: 30      # 基础扫描间隔(秒) - 优化后从15秒改为30秒，减少API调用
 
+  # Nano (XNO 原生币)：rpc 为 Nano 节点 RPC 地址，建议使用自建节点
+  nano:
+    enabled: false
+    rpc: "https://rainstorm.city/api"
+    contract_address: ""   # Nano 无需合约地址
+    confirmations: 1       # 仅接受节点已确认的区块
+    scan_interval: 15      # 基础扫描间隔(秒)
+
   # TRC20 (Tron USDT)
   trc20:
     enabled: true

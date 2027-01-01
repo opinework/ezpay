@@ -6,6 +6,7 @@ import (
 
 	"ezpay/internal/model"
 	"ezpay/internal/service"
+	"ezpay/internal/util"
 
 	"github.com/gin-gonic/gin"
 )
@@ -83,6 +84,7 @@ func (h *CashierHandler) ShowCashier(c *gin.Context) {
 		"expireMinutes": expireMinutes,
 		"expiredAt":     order.ExpiredAt.UnixMilli(),
 		"isOfficial":    service.IsOfficialChannel(order.Channel),
+		"paymentURI":    cashierPaymentURI(order),
 	})
 }
 
@@ -121,4 +123,12 @@ func (h *CashierHandler) GetOrderInfo(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, result)
+}
+
+// cashierPaymentURI 收银台二维码内容：Nano 订单使用带精确金额的 nano: 付款链接，其它链为收款地址
+func cashierPaymentURI(order *model.Order) string {
+	if order.Chain == "nano" && !order.UniqueAmount.IsZero() {
+		return util.NanoPaymentURI(order.ToAddress, order.UniqueAmount)
+	}
+	return order.ToAddress
 }

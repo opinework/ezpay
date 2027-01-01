@@ -57,6 +57,8 @@ func GetPaymentTypeChain(payType string) string {
 		return "alipay"
 	case "redotpay", "usdt_redotpay":
 		return "redotpay"
+	case "nano", "xno", "xno_nano":
+		return "nano"
 	default:
 		return payType
 	}
@@ -65,8 +67,8 @@ func GetPaymentTypeChain(payType string) string {
 // NormalizePaymentType 标准化支付类型
 func NormalizePaymentType(payType string) string {
 	chain := GetPaymentTypeChain(payType)
-	// 微信/支付宝/TRX不需要加usdt_前缀
-	if chain == "wechat" || chain == "alipay" || chain == "trx" || chain == "redotpay" {
+	// 微信/支付宝/TRX/Nano不需要加usdt_前缀
+	if chain == "wechat" || chain == "alipay" || chain == "trx" || chain == "redotpay" || chain == "nano" {
 		return chain
 	}
 	return "usdt_" + chain
@@ -87,6 +89,7 @@ func IsValidChain(chain string) bool {
 		"wechat":    true,
 		"alipay":    true,
 		"redotpay":  true,
+		"nano":      true,
 	}
 	return validChains[chain]
 }

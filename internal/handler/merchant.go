@@ -736,6 +736,10 @@ func (h *MerchantHandler) CreateWallet(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"code": -1, "msg": "请输入钱包地址"})
 			return
 		}
+		if req.Chain == "nano" && !util.IsValidNanoAddress(req.Address) {
+			c.JSON(http.StatusOK, gin.H{"code": -1, "msg": "Nano 地址无效（应为 nano_ 开头且校验和正确）"})
+			return
+		}
 	}
 
 	// 检查钱包数量限制

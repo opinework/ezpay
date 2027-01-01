@@ -26,8 +26,9 @@ import (
 // 只接受节点报告为已确认（confirmed）的区块。
 
 const (
-	nanoReceivableCount = 100
-	nanoHistoryCount    = 50
+	nanoReceivableCount = 1000
+	nanoHistoryCount    = 100
+	nanoHistoryMaxPages = 10
 	// 低于 0.000001 XNO 的区块不可能匹配订单（订单金额精确到 6 位小数），忽略以过滤粉尘。
 	nanoMinimumRaw = "1000000000000000000000000"
 )
@@ -70,11 +71,11 @@ func (s *BlockchainService) scanNano(listener *ChainListener, addresses map[stri
 		if !util.IsValidNanoAddress(addr) {
 			continue
 		}
-		threshold, ok := nanoScanThreshold(addr)
+		threshold, since, ok := nanoScanWindow(addr)
 		if !ok {
 			continue // 该地址没有待支付订单，无需查询节点
 		}
-		found, err := s.scanNanoAddressFrom(listener, addr, threshold)
+		found, err := s.scanNanoAddressFrom(listener, addr, threshold, since)
 		if err != nil {
 			log.Printf("[nano] Failed to scan %s: %v", addr, err)
 			continue
@@ -107,42 +108,61 @@ type nanoHistoryEntry struct {
 	Height         string `json:"height"`
 }
 
-// nanoScanThreshold 返回该地址上待支付（或刚过期）订单的最小金额（raw），用作 receivable 的阈值：
-// 小于任何订单金额的区块不可能匹配，过滤掉它们可以避免粉尘区块挤占查询结果。
-func nanoScanThreshold(addr string) (string, bool) {
-	var amounts []decimal.Decimal
+type nanoHistoryPage struct {
+	History  []nanoHistoryEntry `json:"history"`
+	Previous string             `json:"previous"`
+}
+
+// nanoScanWindow 返回该地址上待支付（或刚过期）订单的最小金额（raw）和最早创建时间：
+// 最小金额用作 receivable 的阈值，小于任何订单金额的区块不可能匹配，过滤掉它们可以避免粉尘区块挤占查询结果；
+// 最早创建时间用来决定 account_history 翻到哪一页为止。
+func nanoScanWindow(addr string) (string, time.Time, bool) {
+	var rows []struct {
+		Amount    decimal.Decimal
+		CreatedAt time.Time
+	}
 	err := model.GetDB().Model(&model.Order{}).
 		Where("chain = ? AND to_address = ? AND status IN (?,?) AND expired_at >= ?", "nano", addr,
 			model.OrderStatusPending, model.OrderStatusExpired, time.Now().Add(-10*time.Minute)).
-		Pluck("CASE WHEN unique_amount IS NULL OR unique_amount = 0 THEN usdt_amount ELSE unique_amount END", &amounts).Error
-	if err != nil || len(amounts) == 0 {
-		return "", false
+		Select("CASE WHEN unique_amount IS NULL OR unique_amount = 0 THEN usdt_amount ELSE unique_amount END AS amount, created_at").
+		Scan(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return "", time.Time{}, false
 	}
-	minimum := amounts[0]
-	for _, amount := range amounts[1:] {
-		if amount.LessThan(minimum) {
-			minimum = amount
+	minimum, since := rows[0].Amount, rows[0].CreatedAt
+	for _, row := range rows[1:] {
+		if row.Amount.LessThan(minimum) {
+			minimum = row.Amount
+		}
+		if row.CreatedAt.Before(since) {
+			since = row.CreatedAt
 		}
 	}
+	threshold := nanoThresholdRaw(minimum)
+	return threshold, since, true
+}
+
+// nanoThresholdRaw 订单最小金额减去半个 6 位小数单位，不低于粉尘阈值
+func nanoThresholdRaw(minimum decimal.Decimal) string {
 	// 订单按 6 位小数匹配，留出半个单位的舍入空间
 	minimum = minimum.Sub(decimal.New(5, -7))
 	if minimum.LessThan(decimal.New(1, -6)) {
-		return nanoMinimumRaw, true
+		return nanoMinimumRaw
 	}
 	raw, err := util.NanoXNOToRaw(minimum)
 	if err != nil {
-		return nanoMinimumRaw, true
+		return nanoMinimumRaw
 	}
-	return raw, true
+	return raw
 }
 
 // scanNanoAddress 查询一个收款地址的待接收与已接收款项（阈值为 0.000001 XNO）
 func (s *BlockchainService) scanNanoAddress(listener *ChainListener, addr string) ([]Transfer, error) {
-	return s.scanNanoAddressFrom(listener, addr, nanoMinimumRaw)
+	return s.scanNanoAddressFrom(listener, addr, nanoMinimumRaw, time.Now().Add(-24*time.Hour))
 }
 
-// scanNanoAddressFrom 查询一个收款地址金额不小于 threshold（raw）的待接收款项与最近的已接收款项
-func (s *BlockchainService) scanNanoAddressFrom(listener *ChainListener, addr string, threshold string) ([]Transfer, error) {
+// scanNanoAddressFrom 查询一个收款地址金额不小于 threshold（raw）的待接收款项，以及 since 之后的已接收款项
+func (s *BlockchainService) scanNanoAddressFrom(listener *ChainListener, addr string, threshold string, since time.Time) ([]Transfer, error) {
 	var transfers []Transfer
 
 	// 1. 待接收（receivable）：{hash: {amount, source}}，节点默认只返回已确认的区块
@@ -161,7 +181,11 @@ func (s *BlockchainService) scanNanoAddressFrom(listener *ChainListener, addr st
 		Amount string `json:"amount"`
 		Source string `json:"source"`
 	}
-	if rawBlocks, ok := receivable["blocks"]; ok && json.Unmarshal(rawBlocks, &pending) == nil && len(pending) > 0 {
+	if rawBlocks, ok := receivable["blocks"]; ok && json.Unmarshal(rawBlocks, &pending) == nil && len(pending) >= nanoReceivableCount {
+		// 满页说明还有没取到的待接收款项，新订单的付款可能就在其中，不能当作没有付款
+		return nil, fmt.Errorf("receivable: %d pending blocks fill one page, receive them in the wallet", len(pending))
+	}
+	if len(pending) > 0 {
 		hashes := make([]string, 0, len(pending))
 		for hash := range pending {
 			if nanoHashPattern.MatchString(hash) {
@@ -193,18 +217,45 @@ func (s *BlockchainService) scanNanoAddressFrom(listener *ChainListener, addr st
 	}
 
 	// 2. 已接收（account_history raw 模式）：receive 区块的 link 是付款方 send 区块哈希，account 是付款方
-	history, err := s.nanoCall(listener, map[string]interface{}{
-		"action":  "account_history",
-		"account": addr,
-		"count":   strconv.Itoa(nanoHistoryCount),
-		"raw":     "true",
-	})
-	if err != nil {
-		return nil, err
-	}
+	// 按时间倒序翻页，直到早于该地址最早的订单
 	var entries []nanoHistoryEntry
-	if rawHistory, ok := history["history"]; ok {
-		_ = json.Unmarshal(rawHistory, &entries)
+	head := ""
+	for page := 0; ; page++ {
+		if page == nanoHistoryMaxPages {
+			return nil, fmt.Errorf("account_history: more than %d blocks since %s", nanoHistoryCount*nanoHistoryMaxPages, since.Format(time.RFC3339))
+		}
+		request := map[string]interface{}{
+			"action":  "account_history",
+			"account": addr,
+			"count":   strconv.Itoa(nanoHistoryCount),
+			"raw":     "true",
+		}
+		if head != "" {
+			request["head"] = head
+		}
+		history, err := s.nanoCall(listener, request)
+		if err != nil {
+			return nil, err
+		}
+		var result nanoHistoryPage
+		if rawHistory, ok := history["history"]; ok {
+			_ = json.Unmarshal(rawHistory, &result.History)
+		}
+		if rawPrevious, ok := history["previous"]; ok {
+			_ = json.Unmarshal(rawPrevious, &result.Previous)
+		}
+		older := false
+		for _, entry := range result.History {
+			if seconds, err := strconv.ParseInt(entry.LocalTimestamp, 10, 64); err == nil && seconds > 0 && seconds < since.Unix() {
+				older = true
+				break
+			}
+			entries = append(entries, entry)
+		}
+		if older || result.Previous == "" || len(result.History) < nanoHistoryCount {
+			break
+		}
+		head = result.Previous
 	}
 	for _, entry := range entries {
 		if (entry.Subtype != "receive" && entry.Subtype != "open") || entry.Confirmed != "true" {

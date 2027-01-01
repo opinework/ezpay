@@ -30,6 +30,7 @@ type fakeNanoNode struct {
 	receivable interface{}
 	blocksInfo interface{}
 	history    interface{}
+	historyFn  func(request map[string]interface{}) interface{}
 }
 
 func (f *fakeNanoNode) start(t *testing.T) {
@@ -50,6 +51,9 @@ func (f *fakeNanoNode) start(t *testing.T) {
 			reply = f.blocksInfo
 		case "account_history":
 			reply = f.history
+			if f.historyFn != nil {
+				reply = f.historyFn(request)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(reply)
 	}))
@@ -74,7 +78,8 @@ func nanoRaw(xno string) string {
 
 func TestScanNanoReadsConfirmedReceivableAndHistory(t *testing.T) {
 	db, order := useReliabilityDB(t)
-	db.Model(&order).Updates(map[string]interface{}{"channel": "local", "chain": "nano", "to_address": nanoTestAddress, "unique_amount": decimal.RequireFromString("1.5")})
+	db.Model(&order).Updates(map[string]interface{}{"channel": "local", "chain": "nano", "to_address": nanoTestAddress, "unique_amount": decimal.RequireFromString("1.5"),
+		"created_at": time.Now().Add(-2 * time.Hour)})
 	now := time.Now().Unix()
 	node := &fakeNanoNode{
 		receivable: map[string]interface{}{"blocks": map[string]interface{}{
@@ -218,5 +223,52 @@ func TestNanoPaymentMatchesOrderOnce(t *testing.T) {
 	db.Model(&model.TransactionLog{}).Where("chain = ?", "nano").Count(&logs)
 	if logs != 2 {
 		t.Fatalf("want 2 transaction logs (matched + unmatched), got %d", logs)
+	}
+}
+
+func TestScanNanoFullReceivablePageIsAnError(t *testing.T) {
+	useReliabilityDB(t)
+	blocks := map[string]interface{}{}
+	for i := 1; i <= nanoReceivableCount; i++ {
+		blocks[nanoHash(i)] = map[string]string{"amount": nanoRaw("1"), "source": nanoTestPayer}
+	}
+	node := &fakeNanoNode{receivable: map[string]interface{}{"blocks": blocks}}
+	node.start(t)
+	if _, err := GetBlockchainService().scanNanoAddress(&ChainListener{chain: "nano"}, nanoTestAddress); err == nil {
+		t.Fatal("a full receivable page must be reported, not treated as complete")
+	}
+}
+
+func TestScanNanoHistoryPagesUntilOrderCreation(t *testing.T) {
+	useReliabilityDB(t)
+	now := time.Now()
+	since := now.Add(-time.Hour)
+	entry := func(n int, at time.Time) map[string]string {
+		return map[string]string{"subtype": "receive", "account": nanoTestPayer, "amount": nanoRaw("1"), "link": nanoHash(n), "confirmed": "true", "local_timestamp": strconv.FormatInt(at.Unix(), 10)}
+	}
+	var heads []interface{}
+	node := &fakeNanoNode{
+		receivable: map[string]string{"blocks": ""},
+		blocksInfo: map[string]interface{}{"blocks": map[string]interface{}{}},
+		historyFn: func(request map[string]interface{}) interface{} {
+			heads = append(heads, request["head"])
+			if request["head"] == nil {
+				page := make([]map[string]string, 0, nanoHistoryCount)
+				for i := 0; i < nanoHistoryCount; i++ {
+					page = append(page, entry(100+i, now.Add(-time.Duration(i)*time.Second)))
+				}
+				return map[string]interface{}{"history": page, "previous": nanoHash(999)}
+			}
+			// 第二页：一笔仍在订单之后，其余早于订单，翻页到此为止
+			return map[string]interface{}{"history": []map[string]string{entry(500, since.Add(time.Minute)), entry(501, since.Add(-time.Minute)), entry(502, since.Add(-time.Hour))}, "previous": nanoHash(998)}
+		},
+	}
+	node.start(t)
+	transfers, err := GetBlockchainService().scanNanoAddressFrom(&ChainListener{chain: "nano"}, nanoTestAddress, nanoMinimumRaw, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(transfers) != nanoHistoryCount+1 || len(heads) != 2 || heads[1] != nanoHash(999) {
+		t.Fatalf("want %d transfers over 2 pages, got %d transfers, heads %v", nanoHistoryCount+1, len(transfers), heads)
 	}
 }

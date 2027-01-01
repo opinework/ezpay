@@ -861,11 +861,13 @@
                     'arbitrum': 'Arbitrum',
                     'avalanche': 'Avalanche',
                     'base': 'Base',
+                    'nano': 'Nano (XNO)',
                     'wechat': 'WeChat Pay',
                     'alipay': 'Alipay'
                 };
                 const currencyTypes = {
                     'trx': 'TRX',
+                    'nano': 'XNO',
                     'trc20': 'USDT',
                     'erc20': 'USDT',
                     'bsc': 'USDT',
@@ -1002,6 +1004,7 @@
             let currency = order.pay_currency || 'USDT';
             if (!order.pay_currency && (type === 'wechat' || type === 'alipay')) currency = 'CNY';
             if (!order.pay_currency && type === 'trx') currency = 'TRX';
+            if (!order.pay_currency && type === 'nano') currency = 'XNO';
             return `${amount} ${currency}`;
         }
 
@@ -1144,6 +1147,7 @@
                         <option value="usdt_bep20">USDT-BEP20</option>
                         <option value="usdt_polygon">USDT-Polygon</option>
                         <option value="trx">TRX</option>
+                        <option value="nano">Nano (XNO)</option>
                         <option value="wechat">微信</option>
                         <option value="alipay">支付宝</option>
                     </select>
@@ -1239,6 +1243,7 @@
                         </optgroup>
                         <optgroup label="加密货币 - 其他">
                             <option value="trx">TRX (Tron)</option>
+                            <option value="nano">Nano (XNO)</option>
                         </optgroup>
                         <optgroup label="法币收款">
                             <option value="wechat">微信支付</option>
@@ -1949,6 +1954,7 @@
                     <label>类型</label>
                     <select id="walletChain" style="width:100%;padding:12px;border:1px solid #ddd;border-radius:8px;" onchange="onChainChange()">
                         <option value="trx">TRX (Tron)</option>
+                        <option value="nano">Nano (XNO)</option>
                         <option value="trc20">TRC20 (Tron USDT)</option>
                         <option value="erc20">ERC20 (Ethereum)</option>
                         <option value="bep20">BEP20 (BSC)</option>
@@ -2085,14 +2091,15 @@
             'optimism': 'Optimism',
             'arbitrum': 'Arbitrum',
             'avalanche': 'Avalanche',
-            'base': 'Base'
+            'base': 'Base',
+            'nano': 'Nano (XNO)'
         };
 
         async function loadChains() {
             const data = await api('/admin/api/chains');
             if (data.code === 1) {
                 const tbody = document.getElementById('chainsTable');
-                const chainOrder = ['trx', 'trc20', 'erc20', 'bep20', 'polygon', 'optimism', 'arbitrum', 'avalanche', 'base'];
+                const chainOrder = ['trx', 'trc20', 'erc20', 'bep20', 'polygon', 'optimism', 'arbitrum', 'avalanche', 'base', 'nano'];
                 let html = '';
 
                 for (const chain of chainOrder) {

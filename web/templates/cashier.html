@@ -326,6 +326,9 @@
             {{else if eq .order.Chain "trx"}}
             <h1 data-i18n="cashier.trxPay">TRX 支付</h1>
             <div class="amount">{{.order.UniqueAmount}} <small>TRX</small></div>
+            {{else if eq .order.Chain "nano"}}
+            <h1>Nano (XNO)</h1>
+            <div class="amount">{{.order.UniqueAmount}} <small>XNO</small></div>
             {{else}}
             <h1 data-i18n="cashier.usdtPay">USDT 支付</h1>
             <div class="amount">{{.order.UniqueAmount}} <small>USDT</small></div>
@@ -392,7 +395,7 @@
             {{if and (ne .order.Chain "wechat") (ne .order.Chain "alipay")}}
             <div class="info-row">
                 <span class="info-label" data-i18n="cashier.exchangeRate">汇率</span>
-                <span class="info-value">1 {{if eq .order.Chain "trx"}}TRX{{else}}USDT{{end}} ≈ {{if eq .order.Currency "USD"}}${{else if eq .order.Currency "EUR"}}€{{else if eq .order.Currency "CNY"}}¥{{else}}{{.order.Currency}} {{end}}{{.order.Rate}}</span>
+                <span class="info-value">1 {{if eq .order.Chain "trx"}}TRX{{else if eq .order.Chain "nano"}}XNO{{else}}USDT{{end}} ≈ {{if eq .order.Currency "USD"}}${{else if eq .order.Currency "EUR"}}€{{else if eq .order.Currency "CNY"}}¥{{else}}{{.order.Currency}} {{end}}{{.order.Rate}}</span>
             </div>
             {{end}}
 
@@ -416,6 +419,11 @@
                     {{else if eq .order.Chain "trx"}}
                     <li><span data-i18n="cashier.tips.crypto.network">请务必确认转账网络为</span> <strong>Tron (TRX)</strong></li>
                     <li><span data-i18n="cashier.tips.crypto.amount">请转账精确金额</span> <strong style="color: #c92a2a; font-size: 16px;">{{.order.UniqueAmount}} TRX</strong></li>
+                    <li data-i18n="cashier.tips.crypto.exchangeFee" style="color: #e65100; font-weight: 500;">从交易所提币请将手续费加入转账金额，确保到账金额正确</li>
+                    <li data-i18n="cashier.tips.crypto.wait">转账完成后请耐心等待确认</li>
+                    {{else if eq .order.Chain "nano"}}
+                    <li><span data-i18n="cashier.tips.crypto.network">请务必确认转账网络为</span> <strong>Nano (XNO)</strong></li>
+                    <li><span data-i18n="cashier.tips.crypto.amount">请转账精确金额</span> <strong style="color: #c92a2a; font-size: 16px;">{{.order.UniqueAmount}} XNO</strong></li>
                     <li data-i18n="cashier.tips.crypto.exchangeFee" style="color: #e65100; font-weight: 500;">从交易所提币请将手续费加入转账金额，确保到账金额正确</li>
                     <li data-i18n="cashier.tips.crypto.wait">转账完成后请耐心等待确认</li>
                     {{else}}
@@ -487,10 +495,13 @@
             }
         }
 
+        // Nano 订单的二维码是带精确金额的 nano: 付款链接，钱包扫码即可自动填入地址和金额
+        const qrText = {{if .isOfficial}}address{{else}}{{.paymentURI}}{{end}};
+
         // 生成地址/链接二维码（所有支付方式都需要）
         if (address) {
             new QRCode(document.getElementById('qrcode'), {
-                text: address,
+                text: qrText || address,
                 width: 180,
                 height: 180,
                 colorDark: '#000000',

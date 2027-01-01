@@ -97,6 +97,7 @@ type BlockchainConfig struct {
 	Arbitrum  ChainConfig `mapstructure:"arbitrum"`
 	Avalanche ChainConfig `mapstructure:"avalanche"`
 	Base      ChainConfig `mapstructure:"base"`
+	Nano      ChainConfig `mapstructure:"nano"`
 }
 
 type ChainConfig struct {
@@ -249,6 +250,13 @@ func setDefaults() {
 	viper.SetDefault("blockchain.trx.contract_address", "")
 	viper.SetDefault("blockchain.trx.confirmations", 19)
 	viper.SetDefault("blockchain.trx.scan_interval", 15)
+
+	// Nano (XNO 原生币，节点 RPC)
+	viper.SetDefault("blockchain.nano.enabled", false)
+	viper.SetDefault("blockchain.nano.rpc", "https://rainstorm.city/api")
+	viper.SetDefault("blockchain.nano.contract_address", "")
+	viper.SetDefault("blockchain.nano.confirmations", 1)
+	viper.SetDefault("blockchain.nano.scan_interval", 15)
 
 	// TRC20 (Tron)
 	viper.SetDefault("blockchain.trc20.enabled", true)

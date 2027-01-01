@@ -808,6 +808,7 @@
                         <label class="block text-gray-700 text-sm font-bold mb-2">链类型</label>
                         <select v-model="editWallet.chain" :disabled="editWallet.id" class="w-full px-3 py-2 border rounded-lg">
                             <option value="trx">TRX (Tron原生)</option>
+                            <option value="nano">Nano (XNO)</option>
                             <option value="trc20">TRC20 (Tron USDT)</option>
                             <option value="erc20">ERC20 (Ethereum)</option>
                             <option value="bep20">BEP20 (BSC)</option>
@@ -966,6 +967,7 @@
                             <option value="usdt_base">USDT-Base</option>
                             <option value="usdt_avalanche">USDT-Avalanche</option>
                             <option value="trx">TRX</option>
+                            <option value="nano">Nano (XNO)</option>
                             <option value="wechat">微信</option>
                             <option value="alipay">支付宝</option>
                         </select>
@@ -1678,6 +1680,7 @@
                     arbitrum: 'bg-blue-100 text-blue-800',
                     avalanche: 'bg-red-100 text-red-800',
                     base: 'bg-blue-100 text-blue-800',
+                    nano: 'bg-sky-100 text-sky-800',
                     wechat: 'bg-green-100 text-green-800',
                     alipay: 'bg-blue-100 text-blue-800'
                 };
@@ -1687,6 +1690,7 @@
             const getPaymentTypeName = (type) => {
                 const names = {
                     'trx': 'TRX',
+                    'nano': 'Nano (XNO)',
                     'trc20': 'TRC20',
                     'erc20': 'ERC20',
                     'bep20': 'BEP20',
@@ -1724,6 +1728,9 @@
                 }
                 if (type === 'trx') {
                     return `${order.usdt_amount || '-'} TRX`;
+                }
+                if (type === 'nano') {
+                    return `${order.usdt_amount || '-'} XNO`;
                 }
                 return `${order.usdt_amount || '-'} USDT`;
             };
